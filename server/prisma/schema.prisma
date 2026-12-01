@@ -1,0 +1,213 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../generated/prisma"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  CONTRACTOR
+  ENGINEER
+  PROJECT_MANAGER
+  ADMIN
+}
+
+enum RfiState {
+  DRAFT
+  SUBMITTED
+  SCHEDULED
+  INSPECTED
+  APPROVED
+  REJECTED
+  PARTLY_APPROVED
+}
+
+enum SegmentDisposition {
+  RESERVED
+  APPROVED
+  REJECTED
+}
+
+model User {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email        String   @unique
+  name         String
+  passwordHash String   @map("password_hash")
+  role         UserRole
+  active       Boolean  @default(true)
+  authVersion  Int      @default(0) @map("auth_version")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  memberships        PackageMember[]
+  createdRevisions   RfiRevision[]   @relation("CreatedBy")
+  scheduledRevisions RfiRevision[]   @relation("ScheduledBy")
+  inspectedRevisions RfiRevision[]   @relation("InspectedBy")
+  decidedRevisions   RfiRevision[]   @relation("DecidedBy")
+  updatedPlans       MonthlyPlan[]
+  auditEvents        AuditEvent[]
+
+  @@map("users")
+}
+
+model Package {
+  id          String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code        String @unique
+  name        String
+  lengthM     Int    @default(20000) @map("length_m")
+  planVersion Int    @default(0) @map("plan_version")
+
+  memberships PackageMember[]
+  layers      PackageLayer[]
+  auditEvents AuditEvent[]
+
+  @@map("packages")
+}
+
+model PackageMember {
+  packageId String @map("package_id") @db.Uuid
+  userId    String @map("user_id") @db.Uuid
+
+  package Package @relation(fields: [packageId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([packageId, userId])
+  @@index([userId])
+  @@map("package_members")
+}
+
+model PackageLayer {
+  id        String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  packageId String @map("package_id") @db.Uuid
+  code      String
+  name      String
+  position  Int
+
+  package    Package          @relation(fields: [packageId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  curingRule LayerCuringRule?
+  rfiSeries  RfiSeries[]
+  plans      MonthlyPlan[]
+
+  @@unique([packageId, id])
+  @@unique([packageId, code])
+  @@unique([packageId, position])
+  @@map("package_layers")
+}
+
+model LayerCuringRule {
+  supportLayerId String @id @map("support_layer_id") @db.Uuid
+  waitHours      Int    @default(0) @map("wait_hours")
+
+  supportLayer PackageLayer @relation(fields: [supportLayerId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@map("layer_curing_rules")
+}
+
+model RfiSeries {
+  id        String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  packageId String @map("package_id") @db.Uuid
+  layerId   String @map("layer_id") @db.Uuid
+  serialNo  Int    @map("serial_no")
+
+  layer     PackageLayer  @relation(fields: [packageId, layerId], references: [packageId, id], onDelete: Restrict, onUpdate: Restrict)
+  revisions RfiRevision[]
+  segments  RfiSegment[]
+
+  @@unique([packageId, layerId, serialNo])
+  @@unique([id, packageId, layerId])
+  @@map("rfi_series")
+}
+
+model RfiRevision {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  seriesId        String    @map("series_id") @db.Uuid
+  revisionNo      Int       @map("revision_no")
+  previousId      String?   @map("previous_id") @db.Uuid
+  state           RfiState  @default(DRAFT)
+  version         Int       @default(0)
+  description     String
+  createdBy       String    @map("created_by") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  submittedAt     DateTime? @map("submitted_at") @db.Timestamptz(3)
+  scheduledFor    DateTime? @map("scheduled_for") @db.Timestamptz(3)
+  scheduledBy     String?   @map("scheduled_by") @db.Uuid
+  scheduledAt     DateTime? @map("scheduled_at") @db.Timestamptz(3)
+  inspectedBy     String?   @map("inspected_by") @db.Uuid
+  inspectedAt     DateTime? @map("inspected_at") @db.Timestamptz(3)
+  inspectionNotes String?   @map("inspection_notes")
+  decidedBy       String?   @map("decided_by") @db.Uuid
+  decidedAt       DateTime? @map("decided_at") @db.Timestamptz(3)
+  rejectionReason String?   @map("rejection_reason")
+
+  series    RfiSeries    @relation(fields: [seriesId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  previous  RfiRevision? @relation("RevisionChain", fields: [seriesId, previousId], references: [seriesId, id], onDelete: Restrict, onUpdate: Restrict)
+  successor RfiRevision? @relation("RevisionChain")
+  creator   User         @relation("CreatedBy", fields: [createdBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  scheduler User?        @relation("ScheduledBy", fields: [scheduledBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  inspector User?        @relation("InspectedBy", fields: [inspectedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  decider   User?        @relation("DecidedBy", fields: [decidedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  segments  RfiSegment[]
+
+  @@unique([seriesId, revisionNo])
+  @@unique([seriesId, id])
+  @@unique([seriesId, previousId])
+  @@index([state, submittedAt])
+  @@map("rfi_revisions")
+}
+
+model RfiSegment {
+  id          String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  revisionId  String             @map("revision_id") @db.Uuid
+  seriesId    String             @map("series_id") @db.Uuid
+  packageId   String             @map("package_id") @db.Uuid
+  layerId     String             @map("layer_id") @db.Uuid
+  fromM       Int                @map("from_m")
+  toM         Int                @map("to_m")
+  disposition SegmentDisposition @default(RESERVED)
+  approvedAt  DateTime?          @map("approved_at") @db.Timestamptz(3)
+
+  revision RfiRevision @relation(fields: [seriesId, revisionId], references: [seriesId, id], onDelete: Restrict, onUpdate: Restrict)
+  series   RfiSeries   @relation(fields: [seriesId, packageId, layerId], references: [id, packageId, layerId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([revisionId])
+  @@index([packageId, layerId, disposition, approvedAt])
+  @@map("rfi_segments")
+}
+
+model MonthlyPlan {
+  packageId String   @map("package_id") @db.Uuid
+  layerId   String   @map("layer_id") @db.Uuid
+  month     DateTime @db.Date
+  targetM   Int      @map("target_m")
+  updatedBy String   @map("updated_by") @db.Uuid
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  layer  PackageLayer @relation(fields: [packageId, layerId], references: [packageId, id], onDelete: Restrict, onUpdate: Restrict)
+  editor User         @relation(fields: [updatedBy], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@id([packageId, layerId, month])
+  @@map("monthly_plans")
+}
+
+model AuditEvent {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actorId    String   @map("actor_id") @db.Uuid
+  occurredAt DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  action     String
+  entityType String   @map("entity_type")
+  entityId   String   @map("entity_id")
+  packageId  String?  @map("package_id") @db.Uuid
+  before     Json?
+  after      Json?
+
+  actor   User     @relation(fields: [actorId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  package Package? @relation(fields: [packageId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([entityType, entityId, occurredAt, id])
+  @@index([packageId, occurredAt, id])
+  @@map("audit_events")
+}

@@ -1,0 +1,67 @@
+services:
+  db:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: rodic
+      POSTGRES_USER: rodic_owner
+      POSTGRES_PASSWORD: ${RODIC_DB_OWNER_PASSWORD:-rodic_owner_demo}
+      RODIC_DB_APP_PASSWORD: ${RODIC_DB_APP_PASSWORD:-rodic_app_demo}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./server/prisma/docker-init.sql:/docker-entrypoint-initdb.d/01-runtime-role.sql:ro
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, rodic_owner, -d, rodic]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  setup:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+      target: setup
+    environment:
+      RODIC_DB_OWNER_PASSWORD: ${RODIC_DB_OWNER_PASSWORD:-rodic_owner_demo}
+      RODIC_DB_APP_PASSWORD: ${RODIC_DB_APP_PASSWORD:-rodic_app_demo}
+      SEED_DEMO: ${RODIC_SEED_DEMO:-1}
+      DEMO_PASSWORD: ${RODIC_DEMO_PASSWORD:-Roadworks-demo-2026!}
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+      target: api
+    init: true
+    environment:
+      HOST: 0.0.0.0
+      PORT: '3000'
+      RODIC_DB_APP_PASSWORD: ${RODIC_DB_APP_PASSWORD:-rodic_app_demo}
+      JWT_SECRET: ${JWT_SECRET:-}
+      JWT_ISSUER: ${JWT_ISSUER:-rodic-rfi}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-rodic-web}
+    depends_on:
+      db:
+        condition: service_healthy
+      setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/v1/health').then(r => { if (!r.ok) process.exitCode = 1 }).catch(() => { process.exitCode = 1 })"]
+      interval: 5s
+      timeout: 4s
+      retries: 15
+
+  web:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+    ports:
+      - '127.0.0.1:${RODIC_WEB_PORT:-8080}:8080'
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
