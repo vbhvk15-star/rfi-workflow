@@ -3,6 +3,5 @@ dist/
 server/generated/
 .env
 .env.*
-!.env.example
 coverage/
 *.log

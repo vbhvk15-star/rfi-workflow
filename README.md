@@ -16,7 +16,7 @@ Stop the stack with `docker compose down`. The PostgreSQL volume preserves your 
 
 ### Environment
 
-Compose needs no `.env` file for a local demo. Copy [`.env.example`](.env.example) to `.env` to override the port, two database passwords, demo password or seed switch. Choose unique database passwords before creating a volume. PostgreSQL role passwords and seeded account passwords stay as initialized until explicitly changed. Set `RODIC_SEED_DEMO=0` to skip demo account creation on an empty database or reuse an existing environment without reseeding. Sample credentials are for disposable local use.
+Compose starts the local demo with built-in defaults. To customize it, add the settings you want to the `.env` file in the repository root. `RODIC_WEB_PORT` sets the published web port. `RODIC_DB_OWNER_PASSWORD` and `RODIC_DB_APP_PASSWORD` set the bundled database passwords. `RODIC_DEMO_PASSWORD` sets the initial login password for seeded users. Set `RODIC_SEED_DEMO=0` to skip seeding. Choose database passwords before creating a volume. Existing database and account passwords are managed separately after initialization.
 
 Set `JWT_SECRET` to a base64url-encoded key of at least 32 random bytes if sessions should survive API restarts. The demo otherwise generates a fresh signing key on API startup. The API uses the limited `rodic_app` role. The migration job gets the database owner credentials and uses the runtime role for the seed. Keep local `.env` files and real credentials out of Git.
 
@@ -59,9 +59,9 @@ erDiagram
 
 ## Development setup
 
-Use Node.js 24+, pnpm 11.25 and PostgreSQL 17 or newer with the `btree_gist` extension available. Run the commands from the repository root.
+Use Node.js 24+, pnpm 11.25 and PostgreSQL 17 or newer with the `btree_gist` extension available. Run the commands from the repository root. If your `.env` already points to a migrated database, such as a configured Supabase project, use its saved settings and start the API and frontend from steps 4 and 5. The Compose demo uses the bundled database.
 
-1. Create the local roles and database. These example passwords match `.env.example` and are for local use.
+1. Create the local roles and database. These example passwords are for disposable local use.
 
    ```sql
    CREATE ROLE rodic_owner LOGIN PASSWORD 'rodic_owner_local';
@@ -69,7 +69,17 @@ Use Node.js 24+, pnpm 11.25 and PostgreSQL 17 or newer with the `btree_gist` ext
    CREATE DATABASE rodic OWNER rodic_owner;
    ```
 
-2. Copy `.env.example` to `.env` and set the PostgreSQL URLs and `JWT_SECRET`. Shell environment variables take precedence. Prisma migrations use `MIGRATION_DATABASE_URL`. The API and seed use `DATABASE_URL`. Generate a signing secret and copy the output into `JWT_SECRET`.
+2. Create `.env` in the repository root with the settings below. Use `DATABASE_URL` for the API and seed and `MIGRATION_DATABASE_URL` for migrations. Shell environment variables take precedence.
+
+   ```dotenv
+   HOST=127.0.0.1
+   PORT=3000
+   DATABASE_URL=postgresql://rodic_app:rodic_app_local@127.0.0.1:5432/rodic
+   MIGRATION_DATABASE_URL=postgresql://rodic_owner:rodic_owner_local@127.0.0.1:5432/rodic
+   JWT_SECRET=
+   ```
+
+   Use the first command below to generate `JWT_SECRET`. Save its output in `.env` before starting the API.
 
    ```sh
    node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"
@@ -86,10 +96,9 @@ Use Node.js 24+, pnpm 11.25 and PostgreSQL 17 or newer with the `btree_gist` ext
    psql -h 127.0.0.1 -U rodic_owner -d rodic -v ON_ERROR_STOP=1 -f server/prisma/runtime-grants.sql
    ```
 
-4. For a development or demo database, set `SEED_DEMO=1` and `DEMO_PASSWORD` to a password between 12 and 1024 characters in `.env`. The fixture inserts once per database and retains subsequent edits on repeat runs.
+4. For a new demo database, set `SEED_DEMO=1` and `DEMO_PASSWORD` to a password between 12 and 1024 characters in `.env`, then run `pnpm --filter @rodic/server db:seed`. The fixture inserts once per database and retains subsequent edits. Start the API with the command below.
 
    ```sh
-   pnpm --filter @rodic/server db:seed
    pnpm --filter @rodic/server dev
    ```
 

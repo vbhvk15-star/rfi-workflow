@@ -1,3 +1,6 @@
+networkConcurrency: 8
+fetchTimeout: 120000
+
 packages:
   - client
   - server
