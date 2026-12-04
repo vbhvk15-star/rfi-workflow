@@ -7,7 +7,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://replace-with-your-render-host.invalid/api/:path*"
+      "destination": "https://rodic-rfi-api.onrender.com/api/:path*"
     },
     {
       "source": "/(.*)",
